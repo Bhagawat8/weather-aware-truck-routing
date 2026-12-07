@@ -140,7 +140,7 @@ def _fetch_open_meteo_chunk(
     resp = get_http_session().get(
         f"{settings.OPEN_METEO_BASE_URL}/v1/forecast",
         params=params,
-        timeout=(6.0, max(22.0, settings.EXTERNAL_HTTP_TIMEOUT_SECONDS)),
+        timeout=(4.0, 12.0),
     )
     resp.raise_for_status()
     payload = resp.json()
@@ -148,65 +148,63 @@ def _fetch_open_meteo_chunk(
     return [_parse_single_open_meteo_item(item) for item in items]
 
 
+def _quantize_bucket(pt: tuple[float, float]) -> tuple[float, float]:
+    return (
+        round(round(pt[0] / _WEATHER_BUCKET_DEG) * _WEATHER_BUCKET_DEG, 4),
+        round(round(pt[1] / _WEATHER_BUCKET_DEG) * _WEATHER_BUCKET_DEG, 4),
+    )
+
+
 def fetch_weather_batch(
     coords: list[tuple[float, float]],
     forecast_days: int = 7,
 ) -> dict[tuple[float, float], HourlyWeatherSeries]:
-    """Fetch hourly weather series for a list of coordinates using batching + caching."""
+    """Fetch hourly weather series for a list of coordinates using batching + bulk caching."""
     if not coords:
         return {}
 
     forecast_days = max(3, min(16, forecast_days))
     result: dict[tuple[float, float], HourlyWeatherSeries] = {}
-    missing: list[tuple[float, float]] = []
 
-    for lat, lon in coords:
-        # Round to ~0.04 deg (~2.5 miles) for effective cache sharing across nearby checkpoints/routes
-        r_key = (round(lat, 5), round(lon, 5))
-        c_key = f"wx:{lat:.2f}:{lon:.2f}:{forecast_days}"
-        cached = cache.get(c_key)
-        if cached is not None:
-            result[r_key] = cached
+    pts_norm = [(round(lat, 5), round(lon, 5)) for lat, lon in coords]
+    pt_to_bucket = {pt: _quantize_bucket(pt) for pt in pts_norm}
+    unique_buckets = list(dict.fromkeys(pt_to_bucket.values()))
+    bucket_keys = {b: f"wx:{b[0]:.2f}:{b[1]:.2f}:{forecast_days}" for b in unique_buckets}
+
+    cached_map = cache.get_many(list(bucket_keys.values()))
+    bucket_series: dict[tuple[float, float], HourlyWeatherSeries] = {}
+    missing_buckets: list[tuple[float, float]] = []
+
+    for b, k in bucket_keys.items():
+        series = cached_map.get(k)
+        if series is not None:
+            bucket_series[b] = series
         else:
-            missing.append(r_key)
+            missing_buckets.append(b)
 
-    # Deduplicate missing points by ~0.06 deg (~4.2 mi) rounding before hitting Open-Meteo
-    def _quantize_bucket(pt: tuple[float, float]) -> tuple[float, float]:
-        return (
-            round(round(pt[0] / _WEATHER_BUCKET_DEG) * _WEATHER_BUCKET_DEG, 4),
-            round(round(pt[1] / _WEATHER_BUCKET_DEG) * _WEATHER_BUCKET_DEG, 4),
-        )
-
-    unique_buckets: dict[tuple[float, float], tuple[float, float]] = {}
-    for pt in missing:
-        bucket = _quantize_bucket(pt)
-        unique_buckets.setdefault(bucket, pt)
-
-    fetch_list = list(unique_buckets.keys())
-    if fetch_list:
+    if missing_buckets:
         chunks = [
-            fetch_list[i : i + _BATCH_CHUNK_SIZE]
-            for i in range(0, len(fetch_list), _BATCH_CHUNK_SIZE)
+            missing_buckets[i : i + _BATCH_CHUNK_SIZE]
+            for i in range(0, len(missing_buckets), _BATCH_CHUNK_SIZE)
         ]
         try:
-            with ThreadPoolExecutor(max_workers=min(4, len(chunks))) as pool:
+            with ThreadPoolExecutor(max_workers=min(2, len(chunks))) as pool:
                 chunk_results = list(
                     pool.map(lambda c: _fetch_open_meteo_chunk(c, forecast_days), chunks)
                 )
         except Exception as exc:
             raise WeatherServiceError(f"Weather forecast provider failed: {exc}") from exc
 
-        bucket_series: dict[tuple[float, float], HourlyWeatherSeries] = {}
+        to_cache: dict[str, HourlyWeatherSeries] = {}
         for chunk_coords, series_list in zip(chunks, chunk_results):
             for bucket, series in zip(chunk_coords, series_list):
                 bucket_series[bucket] = series
-                cache.set(f"wx:{bucket[0]:.2f}:{bucket[1]:.2f}:{forecast_days}", series, timeout=60 * 15)
+                to_cache[bucket_keys[bucket]] = series
+        if to_cache:
+            cache.set_many(to_cache, timeout=60 * 15)
 
-        for pt in missing:
-            bucket = _quantize_bucket(pt)
-            series = bucket_series[bucket]
-            result[pt] = series
-            cache.set(f"wx:{pt[0]:.2f}:{pt[1]:.2f}:{forecast_days}", series, timeout=60 * 15)
+    for pt, bucket in pt_to_bucket.items():
+        result[pt] = bucket_series[bucket]
 
     return result
 

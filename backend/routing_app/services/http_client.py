@@ -17,14 +17,14 @@ def get_http_session() -> requests.Session:
     if session is None:
         session = requests.Session()
         retry = Retry(
-            total=2,
-            connect=2,
-            read=1,
-            backoff_factor=0.35,
-            status_forcelist=(429, 502, 503, 504),
+            total=1,
+            connect=1,
+            read=0,
+            backoff_factor=0.25,
+            status_forcelist=(502, 503, 504),
             allowed_methods=frozenset({"GET", "POST"}),
         )
-        adapter = HTTPAdapter(pool_connections=16, pool_maxsize=16, max_retries=retry)
+        adapter = HTTPAdapter(pool_connections=8, pool_maxsize=8, max_retries=retry)
         session.mount("https://", adapter)
         session.mount("http://", adapter)
         session.headers.update(

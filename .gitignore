@@ -31,3 +31,5 @@ coverage/
 .coverage
 frontend/test-results/
 frontend/playwright-report/
+*.webm
+*.mp4

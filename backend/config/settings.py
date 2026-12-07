@@ -79,6 +79,7 @@ DATABASES = {
 
 REDIS_URL = os.getenv("REDIS_URL")
 _IS_TEST_RUN = "pytest" in sys.modules or "test" in sys.argv
+_IS_POSTGRES = bool(DATABASE_URL and DATABASE_URL.startswith(("postgres://", "postgresql://")))
 if REDIS_URL:
     CACHES = {
         "default": {
@@ -86,20 +87,21 @@ if REDIS_URL:
             "LOCATION": REDIS_URL,
         }
     }
-elif _IS_TEST_RUN:
-    CACHES = {
-        "default": {
-            "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
-            "LOCATION": "spotter-weather-routing-test-cache",
-            "OPTIONS": {"MAX_ENTRIES": 2000},
-        }
-    }
-else:
+elif _IS_POSTGRES and not _IS_TEST_RUN:
     CACHES = {
         "default": {
             "BACKEND": "django.core.cache.backends.db.DatabaseCache",
             "LOCATION": "routing_cache",
-            "OPTIONS": {"MAX_ENTRIES": 3000},
+            "OPTIONS": {"MAX_ENTRIES": 2000},
+        }
+    }
+else:
+    # Fast thread-safe in-memory cache avoids SQLite fsync stalls on 512MB cloud free tiers
+    CACHES = {
+        "default": {
+            "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+            "LOCATION": "spotter-weather-routing-cache",
+            "OPTIONS": {"MAX_ENTRIES": 600},
         }
     }
 

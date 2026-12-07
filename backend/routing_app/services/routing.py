@@ -203,7 +203,7 @@ def _query_valhalla(
         headers={
             "X-Client-Id": "spotter-weather-truck-routing",
         },
-        timeout=settings.EXTERNAL_HTTP_TIMEOUT_SECONDS,
+        timeout=(4.0, min(10.0, settings.EXTERNAL_HTTP_TIMEOUT_SECONDS)),
     )
     resp.raise_for_status()
     data = resp.json()
@@ -296,7 +296,7 @@ def _query_osrm(waypoints: list[tuple[float, float]], alternatives: int = 3) -> 
     resp = get_http_session().get(
         f"{settings.OSRM_BASE_URL}/route/v1/driving/{coord_str}",
         params=params,
-        timeout=settings.EXTERNAL_HTTP_TIMEOUT_SECONDS,
+        timeout=(4.0, min(10.0, settings.EXTERNAL_HTTP_TIMEOUT_SECONDS)),
     )
     resp.raise_for_status()
     data = resp.json()
@@ -515,7 +515,7 @@ def fetch_three_routes(
         for wave in (wave1_vias, wave2_vias):
             if len(distinct) >= 3 or not wave:
                 break
-            with ThreadPoolExecutor(max_workers=len(wave)) as pool:
+            with ThreadPoolExecutor(max_workers=2) as pool:
                 detour_results = list(pool.map(_fetch_detour, wave))
             for dr in detour_results:
                 if dr is None:
