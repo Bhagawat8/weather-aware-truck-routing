@@ -9,7 +9,7 @@ A full-stack **React + TypeScript + MapLibre GL JS** and **Django + Django REST 
 All external services are 100% free and require **no paid API keys**:
 
 | Layer | Provider / Tech | Role |
-|---|---|---|
+| --- | --- | --- |
 | **Frontend & Map** | React 19 + TypeScript + Tailwind CSS v4 + **MapLibre GL JS** | 60fps WebGL corridor heatmap, route comparison, interactive checkpoint popups |
 | **Base Map Tiles** | **OpenFreeMap** (`dark` & `positron` styles) | Keyless vector map tiles |
 | **Backend API** | **Django + DRF + Gunicorn + WhiteNoise** | Orchestration, caching, deterministic risk & ranking engine |
@@ -24,18 +24,21 @@ All external services are 100% free and require **no paid API keys**:
 ### Checkpoint Thresholds
 
 | Hazard | Low | Moderate | High | Severe | No Travel |
-|---|---|---|---|---|---|
+| --- | --- | --- | --- | --- | --- |
 | **Wind** | `< 25 mph` | `25–34 mph` | `35–44 mph` | `45–54 mph` | `>= 55 mph` |
 | **Rain** | `< 0.10 in/hr` | `0.10–0.25 in/hr` | `0.25–0.50 in/hr` | `0.50–1.00 in/hr` | `> 1.00 in/hr` |
 | **Snow** | `< 0.5 in/hr` | `0.5–1.0 in/hr` | `1.0–2.0 in/hr` | `2.0–3.0 in/hr` | `> 3.0 in/hr` |
 
 ### Cargo Load-Weight Rules
+
 - `>= 55 mph` wind -> **No Travel** for any load
 - `45–54 mph` wind + `> 30,000 lb` load -> **No Travel**
 - `35–44 mph` wind + `> 40,000 lb` load -> **Severe**
 
 ### Route Ranking Precedence
+
 Routes are ranked deterministically using midpoint-Voronoi segment mile totals (guaranteeing `sum(tier_miles) == total_miles`):
+
 1. Fewest **No Travel** miles *(safety gate)*
 2. Fewest **Severe** miles
 3. Fewest **High** miles
@@ -97,13 +100,14 @@ fullstack/
 ## API Reference
 
 | Method | Endpoint | Purpose |
-|---|---|---|
+| --- | --- | --- |
 | `GET` | `/api/health/` | Liveness check |
 | `GET` | `/api/presets/` | Curated North American freight corridors |
 | `GET` | `/api/geocode/?q=Denver` | Place autocomplete & coordinate lookup |
 | `POST` | `/api/analyze-routes/` | Evaluate 3 routes, checkpoint risks, recommendation, and 49-frame `0–48h` heatmap |
 
 Example `POST /api/analyze-routes/` payload:
+
 ```json
 {
   "origin": "Denver, CO",
@@ -143,6 +147,7 @@ Open **`http://127.0.0.1:8000/`** in your browser.
 ### Option 2: Hot-Reload Dev Mode (`http://localhost:5173/`)
 
 Terminal 1 — Backend (`http://127.0.0.1:8000`):
+
 ```powershell
 cd backend
 python -m venv .venv
@@ -152,6 +157,7 @@ python -m venv .venv
 ```
 
 Terminal 2 — Frontend (`http://localhost:5173`):
+
 ```powershell
 cd frontend
 npm.cmd install
@@ -175,9 +181,17 @@ Open **`http://localhost:3000/`** in your browser.
 cd backend
 .\.venv\Scripts\python.exe -m pytest -v
 
-# Frontend (6 tests)
+# Frontend (6 unit/component tests + Playwright E2E)
 cd ..\frontend
 npm.cmd test
+npm.cmd run test:e2e
+```
+
+### Pre-Warm Quick Corridor Caches (Optional)
+
+```powershell
+cd backend
+.\.venv\Scripts\python.exe manage.py warm_presets
 ```
 
 ---
@@ -185,7 +199,7 @@ npm.cmd test
 ## Environment Variables
 
 | Variable | Scope | Description |
-|---|---|---|
+| --- | --- | --- |
 | `DJANGO_DEBUG` | Backend | `True` locally, `False` in production |
 | `DJANGO_SECRET_KEY` | Backend | Secret key (required in production) |
 | `DJANGO_ALLOWED_HOSTS` | Backend | Comma-separated hostnames (e.g. `.onrender.com,localhost,127.0.0.1`) |
@@ -199,6 +213,7 @@ npm.cmd test
 ## Free Production Deployment
 
 ### Option A: 1-Click Render Blueprint (`render.yaml`, 100% Free)
+
 1. Push the contents of `fullstack/` to a GitHub repository root.
 2. In **Render Dashboard** -> **New +** -> **Blueprint**, connect your repository.
 3. Render reads `render.yaml` and provisions:
@@ -207,6 +222,7 @@ npm.cmd test
 4. *(Note: Render free web services spin down after 15 minutes of inactivity and take ~45s to wake on the first request.)*
 
 ### Option B: Vercel (Frontend) + Render (Backend)
+
 1. Deploy `backend/` on Render as a Python Web Service:
    - **Build Command:** `pip install -r requirements.txt && python manage.py collectstatic --noinput`
    - **Start Command:** `python manage.py migrate --noinput && gunicorn config.wsgi:application --bind 0.0.0.0:$PORT --workers 2 --threads 4 --timeout 60`

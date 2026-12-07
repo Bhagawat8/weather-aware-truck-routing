@@ -6,6 +6,7 @@ import {
   Pencil,
   ShieldCheck,
   Truck,
+  X,
 } from "lucide-react";
 import { analyzeRoutes, fetchPresets } from "./api/client";
 import { CheckpointPanel } from "./components/CheckpointPanel";
@@ -201,24 +202,36 @@ export function App() {
           </button>
         </header>
 
+        {/* Pinned Safety Rules Drawer (always visible regardless of sidebar scroll) */}
+        {showRules && (
+          <div className="border-b border-slate-800 bg-slate-900/95 px-4 py-3 text-[11px] text-slate-300 shadow-lg">
+            <div className="mb-1.5 flex items-center justify-between">
+              <span className="font-semibold text-slate-100">
+                Weather &amp; Cargo Weight Rules
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowRules(false)}
+                aria-label="Close safety rules"
+                className="rounded p-0.5 text-slate-400 transition hover:bg-slate-800 hover:text-slate-100"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            <div className="grid grid-cols-1 gap-1 font-mono text-[10px]">
+              <div>Wind: &lt;25 Low | 25–34 Mod | 35–44 High | 45–54 Sev | &gt;=55 No Travel</div>
+              <div>Rain: &lt;0.10 | 0.10–0.25 | 0.25–0.50 | 0.50–1.00 | &gt;1.00 in/hr</div>
+              <div>Snow: &lt;0.5 | 0.5–1.0 | 1.0–2.0 | 2.0–3.0 | &gt;3.0 in/hr</div>
+            </div>
+            <div className="mt-1.5 border-t border-slate-800 pt-1.5 text-[10px] text-amber-300">
+              Load Rules: &gt;=55 mph -&gt; No Travel (all loads) | 45–54 mph &amp; &gt;30k lb -&gt; No
+              Travel | 35–44 mph &amp; &gt;40k lb -&gt; Severe
+            </div>
+          </div>
+        )}
+
         {/* Scrollable Controls + Analysis */}
         <div className="flex-1 space-y-3.5 overflow-y-auto px-4 py-3.5 custom-scrollbar">
-          {showRules && (
-            <div className="rounded-xl border border-slate-800 bg-slate-900/90 p-3 text-[11px] text-slate-300">
-              <div className="mb-1.5 font-semibold text-slate-100">
-                Weather &amp; Cargo Weight Rules
-              </div>
-              <div className="grid grid-cols-1 gap-1 font-mono text-[10px]">
-                <div>Wind: &lt;25 Low | 25–34 Mod | 35–44 High | 45–54 Sev | &gt;=55 No Travel</div>
-                <div>Rain: &lt;0.10 | 0.10–0.25 | 0.25–0.50 | 0.50–1.00 | &gt;1.00 in/hr</div>
-                <div>Snow: &lt;0.5 | 0.5–1.0 | 1.0–2.0 | 2.0–3.0 | &gt;3.0 in/hr</div>
-              </div>
-              <div className="mt-1.5 border-t border-slate-800 pt-1.5 text-[10px] text-amber-300">
-                Load Rules: &gt;=55 mph -&gt; No Travel (all loads) | 45–54 mph &amp; &gt;30k lb -&gt; No
-                Travel | 35–44 mph &amp; &gt;40k lb -&gt; Severe
-              </div>
-            </div>
-          )}
 
           {/* Compact Editable Trip Summary Bar when results are loaded & form collapsed */}
           {analysis && !isFormExpanded ? (
@@ -334,7 +347,7 @@ export function App() {
         />
 
         {analysis && (
-          <div className="pointer-events-none absolute inset-x-3 bottom-7 z-20 sm:inset-x-6 sm:bottom-6">
+          <div className="pointer-events-none absolute inset-x-3 bottom-10 z-20 sm:inset-x-6 sm:bottom-11">
             <ForecastSlider
               heatmap={analysis.heatmap}
               originOffsetSeconds={analysis.trip.origin_utc_offset_seconds}

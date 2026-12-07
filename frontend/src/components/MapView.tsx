@@ -102,7 +102,8 @@ function buildCheckpointPopupElement(cp: CheckpointData): HTMLElement {
   header.style.display = "flex";
   header.style.alignItems = "center";
   header.style.justifyContent = "space-between";
-  header.style.gap = "8px";
+  header.style.gap = "10px";
+  header.style.paddingRight = "22px";
   header.style.marginBottom = "4px";
 
   const title = document.createElement("span");
@@ -199,7 +200,7 @@ export function MapView({
   const mapRef = useRef<MapLibreMap | null>(null);
   const popupRef = useRef<Popup | null>(null);
   const hoverPopupRef = useRef<Popup | null>(null);
-  const themeInitRef = useRef(true);
+  const loadedThemeRef = useRef<"dark" | "light">("dark");
   const lastFittedAnalysisRef = useRef<AnalyzeRoutesResponse | null>(null);
   const [styleLoaded, setStyleLoaded] = useState(false);
   const [mapTheme, setMapTheme] = useState<"dark" | "light">("dark");
@@ -501,7 +502,8 @@ export function MapView({
           layout: {
             "text-field": ["get", "role"],
             "text-size": 11,
-            "text-font": ["Noto Sans Bold", "Noto Sans Regular"],
+            // Single-font array prevents comma-joined glyph 404s on OpenFreeMap
+            "text-font": ["Noto Sans Bold"],
           },
           paint: {
             "text-color": "#ffffff",
@@ -513,6 +515,11 @@ export function MapView({
     };
 
     map.on("style.load", setupLayers);
+    map.on("styleimagemissing", (e) => {
+      if (!map.hasImage(e.id)) {
+        map.addImage(e.id, { width: 1, height: 1, data: new Uint8Array([0, 0, 0, 0]) });
+      }
+    });
 
     map.on("click", "routes-line", (e) => {
       // Do not steal clicks meant for overlapping checkpoint markers
@@ -582,6 +589,7 @@ export function MapView({
     });
 
     mapRef.current = map;
+    loadedThemeRef.current = mapTheme;
 
     return () => {
       popupRef.current?.remove();
@@ -592,14 +600,11 @@ export function MapView({
     };
   }, []);
 
-  // Theme switch (skip redundant initial mount call)
+  // Theme switch (strict comparison prevents StrictMode double-mount setStyle warning)
   useEffect(() => {
-    if (themeInitRef.current) {
-      themeInitRef.current = false;
-      return;
-    }
     const map = mapRef.current;
-    if (!map) return;
+    if (!map || loadedThemeRef.current === mapTheme) return;
+    loadedThemeRef.current = mapTheme;
     setStyleLoaded(false);
     map.setStyle(TILE_STYLES[mapTheme]);
   }, [mapTheme]);
@@ -652,7 +657,7 @@ export function MapView({
       }
     }
     if (!bounds.isEmpty()) {
-      map.fitBounds(bounds, { padding: { top: 65, bottom: 135, left: 45, right: 45 }, duration: 750 });
+      map.fitBounds(bounds, { padding: { top: 65, bottom: 165, left: 45, right: 45 }, duration: 750 });
     }
   };
 

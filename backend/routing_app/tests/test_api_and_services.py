@@ -1,15 +1,25 @@
 """Integration tests for checkpoint sampling, interpolation, and REST endpoints."""
 from __future__ import annotations
 
+import threading
 from datetime import datetime, timezone
 from unittest.mock import patch
 
 import pytest
+from django.core.cache import cache
 from rest_framework.test import APIClient
 
 from routing_app.services.geocoding import GeoPoint
 from routing_app.services.routing import RouteOptionData, sample_route_checkpoints
+from routing_app.services.trip_analyzer import analyze_trip
 from routing_app.services.weather import HourlyWeatherSeries, interpolate_weather_at
+
+
+@pytest.fixture(autouse=True)
+def _clear_cache_between_tests():
+    cache.clear()
+    yield
+    cache.clear()
 
 
 def _build_synthetic_route(route_id: str, name: str, lat_offset: float, miles: float, dur_s: float) -> RouteOptionData:
@@ -217,3 +227,52 @@ class TestAnalyzeRoutesEndpoint:
         assert body["recommendation"]["has_forecast_cap_warning"] is True
         assert body["routes"][0]["summary"]["forecast_capped_checkpoints"] > 0
         assert body["routes"][0]["checkpoints"][0]["forecast_capped"] is True
+
+    def test_singleflight_and_response_cache_prevent_duplicate_upstream_calls(self) -> None:
+        r1 = _build_synthetic_route("route-1", "I-80 E", 0.0, 100.0, 5400.0)
+        base_dt = datetime(2026, 12, 6, 0, 0, tzinfo=timezone.utc)
+        h0 = int(base_dt.timestamp() // 3600)
+        epochs = [h0 + i for i in range(64)]
+
+        def _fake_wx(coords: list[tuple[float, float]], forecast_days: int = 7) -> dict:
+            return {
+                (round(lat, 5), round(lon, 5)): HourlyWeatherSeries(
+                    epoch_hours=epochs,
+                    wind_mph=[14.0] * len(epochs),
+                    wind_gusts_mph=[18.0] * len(epochs),
+                    rain_in_hr=[0.0] * len(epochs),
+                    snow_in_hr=[0.0] * len(epochs),
+                    temperature_f=[45.0] * len(epochs),
+                )
+                for lat, lon in coords
+            }
+
+        with (
+            patch("routing_app.services.trip_analyzer.fetch_origin_timezone", return_value=("UTC", 0)),
+            patch("routing_app.services.trip_analyzer.fetch_three_routes", return_value=[r1]) as mock_routes,
+            patch("routing_app.services.trip_analyzer.fetch_weather_batch", side_effect=_fake_wx) as mock_wx,
+        ):
+            orig = GeoPoint("Denver", 39.7392, -104.9903)
+            dest = GeoPoint("Chicago", 41.8781, -87.6298)
+            results: list[dict] = []
+            barrier = threading.Barrier(2)
+
+            def _worker() -> None:
+                barrier.wait()
+                results.append(analyze_trip(orig, dest, "2026-12-06T08:00", 35000, 25))
+
+            t1 = threading.Thread(target=_worker)
+            t2 = threading.Thread(target=_worker)
+            t1.start()
+            t2.start()
+            t1.join()
+            t2.join()
+
+            assert len(results) == 2
+            assert mock_routes.call_count == 1
+            assert mock_wx.call_count == 1
+
+            # Subsequent call hits response cache directly
+            cached_res = analyze_trip(orig, dest, "2026-12-06T08:00", 35000, 25)
+            assert cached_res["routes"][0]["route_id"] == "route-1"
+            assert mock_routes.call_count == 1

@@ -29,3 +29,5 @@ Thumbs.db
 .pytest_cache/
 coverage/
 .coverage
+frontend/test-results/
+frontend/playwright-report/

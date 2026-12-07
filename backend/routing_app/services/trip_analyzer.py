@@ -1,10 +1,14 @@
 """Orchestrates geocoding, 3-route generation, ETA weather sampling, risk rules, and ranking."""
 from __future__ import annotations
 
+import hashlib
 import math
-from concurrent.futures import ThreadPoolExecutor
+import threading
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+
+from django.core.cache import cache
 
 from .geocoding import GeoPoint, resolve_location
 from .recommender import (
@@ -205,25 +209,18 @@ def _find_safer_departure_tip(
     )
 
 
-def analyze_trip(
-    origin_input: str | GeoPoint,
-    destination_input: str | GeoPoint,
+_INFLIGHT_LOCK = threading.Lock()
+_INFLIGHT_ANALYSES: dict[str, Future] = {}
+
+
+def _run_trip_pipeline(
+    origin: GeoPoint,
+    destination: GeoPoint,
     departure_time_iso: str,
     load_weight_lb: float,
     sample_interval_miles: int,
 ) -> dict:
-    """Execute full Weather-Aware Truck Routing pipeline and return response dict."""
-    origin = (
-        origin_input
-        if isinstance(origin_input, GeoPoint)
-        else resolve_location(origin_input)
-    )
-    destination = (
-        destination_input
-        if isinstance(destination_input, GeoPoint)
-        else resolve_location(destination_input)
-    )
-
+    """Internal uncached trip evaluation pipeline."""
     with ThreadPoolExecutor(max_workers=2) as pool:
         tz_future = pool.submit(fetch_origin_timezone, origin.lat, origin.lon)
         routes_future = pool.submit(
@@ -384,3 +381,64 @@ def analyze_trip(
         "routes": serialized_routes,
         "heatmap": heatmap_timeline,
     }
+
+
+def analyze_trip(
+    origin_input: str | GeoPoint,
+    destination_input: str | GeoPoint,
+    departure_time_iso: str,
+    load_weight_lb: float,
+    sample_interval_miles: int,
+) -> dict:
+    """Execute Weather-Aware Truck Routing pipeline with response caching and singleflight coalescing."""
+    # Resolve origin & destination in parallel when free-text strings are supplied
+    if not isinstance(origin_input, GeoPoint) and not isinstance(destination_input, GeoPoint):
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f_orig = pool.submit(resolve_location, origin_input)
+            f_dest = pool.submit(resolve_location, destination_input)
+            origin = f_orig.result()
+            destination = f_dest.result()
+    else:
+        origin = origin_input if isinstance(origin_input, GeoPoint) else resolve_location(origin_input)
+        destination = destination_input if isinstance(destination_input, GeoPoint) else resolve_location(destination_input)
+
+    raw_key = (
+        f"{origin.lat:.4f},{origin.lon:.4f}->{destination.lat:.4f},{destination.lon:.4f}:"
+        f"{departure_time_iso.strip()}:{round(load_weight_lb, 1)}:{sample_interval_miles}"
+    )
+    cache_key = "trip_res:" + hashlib.sha256(raw_key.encode("utf-8")).hexdigest()[:24]
+    cached = cache.get(cache_key)
+    if cached is not None:
+        return cached
+
+    # Singleflight coalescing: concurrent identical requests share one upstream execution
+    with _INFLIGHT_LOCK:
+        existing_fut = _INFLIGHT_ANALYSES.get(cache_key)
+        if existing_fut is None:
+            owner = True
+            fut: Future = Future()
+            _INFLIGHT_ANALYSES[cache_key] = fut
+        else:
+            owner = False
+            fut = existing_fut
+
+    if not owner:
+        return fut.result()
+
+    try:
+        result = _run_trip_pipeline(
+            origin=origin,
+            destination=destination,
+            departure_time_iso=departure_time_iso,
+            load_weight_lb=load_weight_lb,
+            sample_interval_miles=sample_interval_miles,
+        )
+        cache.set(cache_key, result, timeout=60 * 10)
+        fut.set_result(result)
+        return result
+    except BaseException as exc:
+        fut.set_exception(exc)
+        raise
+    finally:
+        with _INFLIGHT_LOCK:
+            _INFLIGHT_ANALYSES.pop(cache_key, None)

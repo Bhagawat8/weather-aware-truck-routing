@@ -1,7 +1,6 @@
 """Open-Meteo weather fetching, temporal interpolation, and 0-48h corridor grid."""
 from __future__ import annotations
 
-import hashlib
 import logging
 import math
 from concurrent.futures import ThreadPoolExecutor
@@ -13,13 +12,13 @@ from django.core.cache import cache
 
 from .http_client import get_http_session
 from .risk_engine import classify_weather
-from .routing import RouteOptionData, haversine_miles
+from .routing import RouteOptionData
 
 logger = logging.getLogger(__name__)
 
-_BATCH_CHUNK_SIZE = 45
-_MAX_CORRIDOR_POINTS = 120
-_WEATHER_BUCKET_DEG = 0.06  # ~4 miles; aligns with NWP grid resolution for shared checkpoint/corridor queries
+_BATCH_CHUNK_SIZE = 50
+_MAX_CORRIDOR_POINTS = 100
+_WEATHER_BUCKET_DEG = 0.08  # ~5.5 miles; matches NWP grid spacing for shared checkpoint/corridor caching
 
 
 @dataclass(frozen=True, slots=True)
@@ -190,7 +189,7 @@ def fetch_weather_batch(
             for i in range(0, len(fetch_list), _BATCH_CHUNK_SIZE)
         ]
         try:
-            with ThreadPoolExecutor(max_workers=min(3, len(chunks))) as pool:
+            with ThreadPoolExecutor(max_workers=min(4, len(chunks))) as pool:
                 chunk_results = list(
                     pool.map(lambda c: _fetch_open_meteo_chunk(c, forecast_days), chunks)
                 )

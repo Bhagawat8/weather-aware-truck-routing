@@ -310,6 +310,33 @@ def _query_osrm(waypoints: list[tuple[float, float]], alternatives: int = 3) -> 
     return routes
 
 
+def _query_mapbox(waypoints: list[tuple[float, float]]) -> list[RouteOptionData]:
+    """Optional high-SLA Mapbox Directions provider when MAPBOX_ACCESS_TOKEN is configured."""
+    token = getattr(settings, "MAPBOX_ACCESS_TOKEN", "")
+    if not token:
+        return []
+    coord_str = ";".join(f"{lon:.6f},{lat:.6f}" for lat, lon in waypoints)
+    resp = get_http_session().get(
+        f"https://api.mapbox.com/directions/v5/mapbox/driving/{coord_str}",
+        params={
+            "alternatives": "true" if len(waypoints) == 2 else "false",
+            "geometries": "geojson",
+            "overview": "full",
+            "steps": "true",
+            "access_token": token,
+        },
+        timeout=settings.EXTERNAL_HTTP_TIMEOUT_SECONDS,
+    )
+    resp.raise_for_status()
+    data = resp.json()
+    routes: list[RouteOptionData] = []
+    for idx, r in enumerate(data.get("routes") or []):
+        parsed = _parse_osrm_route(r, f"mapbox-{idx}", "mapbox")
+        if parsed:
+            routes.append(parsed)
+    return routes
+
+
 def _subsample_points(coords: list[tuple[float, float]], count: int = 24) -> list[tuple[float, float]]:
     if len(coords) <= count:
         return coords
@@ -405,14 +432,26 @@ def fetch_three_routes(
             logger.warning("OSRM fallback routing failed: %s", exc)
             return []
 
-    # 1. Query Valhalla (truck) & OSRM in parallel to halve cold-cache latency
-    with ThreadPoolExecutor(max_workers=2) as pool:
+    def _safe_mapbox_primary() -> list[RouteOptionData]:
+        if not getattr(settings, "MAPBOX_ACCESS_TOKEN", ""):
+            return []
+        try:
+            return _query_mapbox([origin, destination])
+        except Exception as exc:
+            logger.warning("Mapbox primary routing failed: %s", exc)
+            return []
+
+    # 1. Query Valhalla (truck), OSRM, and optional Mapbox in parallel to slash cold latency
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        mb_fut = pool.submit(_safe_mapbox_primary)
         val_fut = pool.submit(_safe_valhalla_primary)
         osrm_fut = pool.submit(_safe_osrm_primary)
+        mb_routes = mb_fut.result()
         valhalla_ok, val_routes = val_fut.result()
         osrm_routes = osrm_fut.result()
 
     candidates.extend(val_routes)
+    candidates.extend(mb_routes)
     candidates.extend(osrm_routes)
 
     chord_miles = haversine_miles(origin[0], origin[1], destination[0], destination[1])
