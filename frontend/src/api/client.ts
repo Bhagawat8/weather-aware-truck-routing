@@ -5,11 +5,26 @@ import type {
   PresetCorridor,
 } from "../types/routing";
 
-const rawApiBase = (import.meta.env.VITE_API_BASE_URL || "").trim().replace(/\/+$/, "");
-const API_BASE =
-  rawApiBase && !rawApiBase.startsWith("http://") && !rawApiBase.startsWith("https://")
-    ? `https://${rawApiBase}`
-    : rawApiBase;
+export function normalizeApiBase(raw: string | undefined): string {
+  const cleaned = (raw || "").trim().replace(/\/+$/, "");
+  if (!cleaned) return "";
+  const withScheme =
+    cleaned.startsWith("http://") || cleaned.startsWith("https://")
+      ? cleaned
+      : `https://${cleaned}`;
+  try {
+    const parsed = new URL(withScheme);
+    // Render `property: host` injects bare service name without `.onrender.com`; append it safely
+    if (!parsed.hostname.includes(".") && parsed.hostname !== "localhost") {
+      parsed.hostname = `${parsed.hostname}.onrender.com`;
+    }
+    return parsed.toString().replace(/\/+$/, "");
+  } catch {
+    return withScheme;
+  }
+}
+
+const API_BASE = normalizeApiBase(import.meta.env.VITE_API_BASE_URL);
 
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   const url = `${API_BASE}${path}`;

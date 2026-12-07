@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { normalizeApiBase } from "../api/client";
 import type { RouteOption } from "../types/routing";
 import { RISK_META, formatIsoClock, formatSliderTimestamp, formatUtcOffset } from "../utils/format";
 import { buildRiskColoredSegments } from "../utils/routeSegments";
@@ -137,5 +138,18 @@ describe("formatting utilities", () => {
     expect(formatIsoClock("2026-12-06T15:30:00-07:00")).toContain("3:30 PM");
     expect(formatUtcOffset(-25200, "America/Denver")).toBe("America/Denver (UTC-7)");
     expect(formatSliderTimestamp("2026-12-06T20:00:00Z", -21600)).toContain("2:00 PM");
+  });
+});
+
+describe("normalizeApiBase", () => {
+  it("normalizes empty, bare Render service name, host-only, and full URLs", () => {
+    expect(normalizeApiBase("")).toBe("");
+    expect(normalizeApiBase("spotter-routing-api")).toBe("https://spotter-routing-api.onrender.com");
+    expect(normalizeApiBase("spotter-routing-api.onrender.com/")).toBe(
+      "https://spotter-routing-api.onrender.com"
+    );
+    expect(normalizeApiBase("https://spotter-routing-api.onrender.com/")).toBe(
+      "https://spotter-routing-api.onrender.com"
+    );
   });
 });

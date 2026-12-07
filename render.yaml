@@ -30,4 +30,4 @@ services:
         fromService:
           type: web
           name: spotter-routing-api
-          property: host
+          envVarKey: RENDER_EXTERNAL_URL
